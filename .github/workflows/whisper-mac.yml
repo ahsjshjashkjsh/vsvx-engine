@@ -1,0 +1,55 @@
+# Builds whisper-cli (ggml-org/whisper.cpp) for macOS - Apple Silicon and Intel - as standalone programs
+# (static libs, Metal shaders embedded) and publishes them as a release. The VSVX Softkeys panel downloads
+# them from releases/latest. Same whisper.cpp build as the Windows engine the panel uses.
+name: whisper-cli for macOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+env:
+  WHISPER_REF: b5130
+jobs:
+  build:
+    runs-on: macos-14
+    strategy:
+      matrix:
+        arch: [arm64, x86_64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ggml-org/whisper.cpp
+          ref: ${{ env.WHISPER_REF }}
+      - name: Build
+        run: |
+          EXTRA=""
+          if [ "${{ matrix.arch }}" = "x86_64" ]; then EXTRA="-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON"; fi
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DBUILD_SHARED_LIBS=OFF -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DWHISPER_BUILD_TESTS=OFF $EXTRA
+          cmake --build build --config Release -j 4 --target whisper-cli
+          mkdir -p out && cp build/bin/whisper-cli out/
+          file out/whisper-cli && otool -L out/whisper-cli
+      - name: Smoke test (Apple Silicon build runs here)
+        if: matrix.arch == 'arm64'
+        run: ./out/whisper-cli --help | head -5
+      - name: Zip
+        run: cd out && zip -X whisper-cli-macos-${{ matrix.arch }}.zip whisper-cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whisper-cli-macos-${{ matrix.arch }}
+          path: out/*.zip
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "whisper-${WHISPER_REF}-${{ github.run_number }}" dist/*.zip --repo "${{ github.repository }}" \
+            --title "whisper-cli ${WHISPER_REF} for macOS" --notes "Built by GitHub Actions from ggml-org/whisper.cpp ${WHISPER_REF} (MIT). Used by the VSVX Softkeys panel for Captions on Mac." --latest
