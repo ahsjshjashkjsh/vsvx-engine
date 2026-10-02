@@ -1,0 +1,15 @@
+{
+  "name": "claude-panel",
+  "version": "1.0.0",
+  "description": "Web-Panel, das Aufgaben an Claude Code auf einem eigenen Linux-Server schickt",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/server.js",
+    "hash-password": "node scripts/hash-password.js",
+    "test": "node --test test/"
+  }
+}
