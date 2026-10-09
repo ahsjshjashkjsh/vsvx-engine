@@ -1,0 +1,129 @@
+# Windows engines for the VSVX Softkeys panel (Captions), used when the official whisper.cpp zip cannot run on a PC:
+#  - whisper-cli-win-x64-compat.zip: the official ggml-org/whisper.cpp b5130 "whisper-bin-x64.zip" files, unchanged, plus the
+#    Microsoft Visual C++ runtime DLLs next to them (app-local), so a PC without (or with an old) VC++ Redistributable can run it.
+#    The official build picks the right CPU variant (ggml-cpu-*.dll) at run time, down to plain x64 without AVX.
+#  - whisper-cli-win-x64-noavx.zip: one self-contained whisper-cli.exe built from source: static C runtime, no OpenMP,
+#    no AVX/AVX2/FMA/F16C/AVX-512 (needs only SSE2, which every x64 CPU has). No DLLs at all.
+# Published as the fixed release tag whisper-win-<ref>, NOT marked latest (the Mac panel downloads releases/latest).
+name: whisper-cli for Windows (compat + noavx)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  WHISPER_REF: b5130
+jobs:
+  compat:
+    runs-on: windows-2022
+    steps:
+      - name: Official zip + VC++ runtime DLLs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force pkg | Out-Null
+          Invoke-WebRequest "https://github.com/ggml-org/whisper.cpp/releases/download/$env:WHISPER_REF/whisper-bin-x64.zip" -OutFile official.zip
+          (Get-FileHash official.zip -Algorithm SHA256).Hash
+          Expand-Archive official.zip -DestinationPath pkg
+          if (-not (Test-Path pkg\Release\whisper-cli.exe)) { throw 'whisper-cli.exe missing in the official zip' }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $redist = Get-ChildItem "$vs\VC\Redist\MSVC" -Directory | Where-Object { Test-Path "$($_.FullName)\x64" } | Sort-Object { [version]($_.Name -replace '[^0-9.]','') } | Select-Object -Last 1
+          "redist: $($redist.FullName)"
+          $crt = Get-ChildItem "$($redist.FullName)\x64" -Directory -Filter 'Microsoft.VC14*.CRT' | Select-Object -First 1
+          $omp = Get-ChildItem "$($redist.FullName)\x64" -Directory -Filter 'Microsoft.VC14*.OpenMP' | Select-Object -First 1
+          Copy-Item "$($crt.FullName)\*.dll" pkg\Release\
+          Copy-Item "$($omp.FullName)\*.dll" pkg\Release\
+          foreach ($d in 'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll','vcomp140.dll') { if (-not (Test-Path "pkg\Release\$d")) { throw "$d missing" } }
+          Get-ChildItem pkg\Release\*.dll | ForEach-Object { "{0} {1}" -f $_.Name, $_.VersionInfo.FileVersion }
+      - name: Every imported DLL is in the folder or part of Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          $here = (Get-ChildItem pkg\Release\*.dll).Name | ForEach-Object { $_.ToLower() }
+          $bad = @()
+          foreach ($f in 'whisper-cli.exe','whisper.dll','ggml.dll','ggml-base.dll','ggml-cpu-x64.dll','ggml-cpu-haswell.dll') {
+            $deps = & $dumpbin.FullName /nologo /dependents "pkg\Release\$f" | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim().ToLower() }
+            foreach ($d in $deps) {
+              if ($here -contains $d) { continue }
+              if ($d -match '^(kernel32|advapi32|user32|api-ms-win-.*)\.dll$') { continue }
+              $bad += "$f -> $d"
+            }
+          }
+          if ($bad.Count) { $bad; throw 'unresolved DLLs' } else { 'all imports resolved' }
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $o = & .\pkg\Release\whisper-cli.exe -h 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
+          $o.Substring(0, [Math]::Min(400, $o.Length))
+      - name: Zip
+        shell: pwsh
+        run: |
+          @"
+          whisper-cli for Windows x64 (compat) - ggml-org/whisper.cpp $env:WHISPER_REF official binaries (MIT License,
+          https://github.com/ggml-org/whisper.cpp) with the Microsoft Visual C++ runtime DLLs deployed app-local
+          (Microsoft Visual C++ Redistributable, distributable code under the Visual Studio license terms).
+          "@ | Set-Content pkg\Release\VSVX-ENGINE-README.txt
+          Compress-Archive -Path pkg\Release -DestinationPath whisper-cli-win-x64-compat.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compat
+          path: whisper-cli-win-x64-compat.zip
+  noavx:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ggml-org/whisper.cpp
+          ref: ${{ env.WHISPER_REF }}
+      - name: Build (static, no OpenMP, SSE2 only)
+        shell: pwsh
+        run: |
+          cmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_AVX_VNNI=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF `
+            -DGGML_AVX512=OFF -DGGML_BMI2=OFF -DGGML_SSE42=OFF -DGGML_OPENMP=OFF -DGGML_BACKEND_DL=OFF `
+            -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF
+          if ($LASTEXITCODE -ne 0) { throw 'cmake configure failed' }
+          cmake --build build --config Release -j 4 --target whisper-cli
+          if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+          New-Item -ItemType Directory -Force out\noavx | Out-Null
+          Copy-Item build\bin\Release\whisper-cli.exe out\noavx\
+      - name: Check imports + smoke test
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          & $dumpbin.FullName /nologo /dependents out\noavx\whisper-cli.exe
+          $o = & .\out\noavx\whisper-cli.exe -h 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
+          $o.Substring(0, [Math]::Min(400, $o.Length))
+      - name: Zip
+        shell: pwsh
+        run: |
+          Copy-Item LICENSE out\noavx\LICENSE-whisper.cpp.txt
+          Compress-Archive -Path out\noavx -DestinationPath whisper-cli-win-x64-noavx.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: noavx
+          path: whisper-cli-win-x64-noavx.zip
+  release:
+    needs: [compat, noavx]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish (fixed tag, not latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="whisper-win-${WHISPER_REF}"
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.zip --clobber --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" dist/*.zip --repo "${{ github.repository }}" --latest=false \
+              --title "whisper-cli ${WHISPER_REF} for Windows (compat + noavx)" \
+              --notes "Fallback engines for VSVX Softkeys Captions on Windows. compat = official ggml-org/whisper.cpp ${WHISPER_REF} binaries (MIT) + app-local Microsoft Visual C++ runtime DLLs. noavx = whisper-cli built from source by GitHub Actions: static C runtime, no OpenMP, SSE2 only."
+          fi
