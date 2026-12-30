@@ -1,0 +1,27 @@
+# Speed test of the background models on Macs. Publishes nothing. Manual start only.
+name: background engine speed on macOS
+on: { workflow_dispatch: {} }
+permissions: { contents: read }
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix: { include: [ { arch: arm64, runner: macos-26 }, { arch: x64, runner: macos-15-intel } ] }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install -q numpy==1.26.4 onnxruntime==1.19.2
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          mkdir -p dl models && gh release download bg-v1.0 -p bg-engine-win-x64.zip -D dl --repo "$GITHUB_REPOSITORY"
+          python -c "
+          import zipfile
+          f = zipfile.ZipFile('dl/bg-engine-win-x64.zip')
+          for i in f.infolist():
+              if i.filename.endswith('.onnx'): open('models/' + i.filename.replace(chr(92), '/').split('/')[-1], 'wb').write(f.read(i))"
+          curl -fsSL -o models/birefnet_lite_model.onnx https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model.onnx
+          ls -la models; shasum -a 256 models/birefnet_lite_model.onnx
+      - run: python mac/bench.py
