@@ -1,4 +1,4 @@
-# Builds the Face tracking and Remove BG engines of VSVX Softkeys for macOS 11+ (Apple Silicon and Intel).
+# Builds the Face tracking and Remove BG engines of VSVX Softkeys for macOS 12+ (Apple Silicon and Intel).
 # The models are taken from the published Windows engines, so both systems use the same ones.
 # Releases are never marked "latest". Manual start only.
 name: face + background engines for macOS
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Libraries (last versions that still run on macOS 11)
+      - name: Libraries (last versions that run on macOS 12)
         run: pip install numpy==1.26.4 opencv-python-headless==4.9.0.80 onnxruntime==1.19.2 pyinstaller==6.22.3
       - name: Models from the published Windows engines
         env:
@@ -52,16 +52,18 @@ jobs:
             --exclude-module tkinter --exclude-module matplotlib --exclude-module PIL mac/bg_engine.py
           mkdir -p dist/bg-engine/models && cp models/modnet_model.onnx models/birefnet_lite_model_fp16.onnx dist/bg-engine/models/
           cp mac/NOTICES.txt dist/face-engine/
+          # PyInstaller copies only part of the Python framework, so its seal must be made again
+          for e in face bg; do codesign --force --sign - dist/$e-engine/_internal/Python.framework; done
           for e in face bg; do tar -czf $e-engine-mac-${{ matrix.arch }}.tar.gz -C dist/$e-engine .; done
           ls -la *.tar.gz
-      - name: Every program file supports macOS 11 and has a valid signature
+      - name: Every program file supports macOS 12 and has a valid signature
         run: |
           bad=0
           while read -r f; do
             file "$f" | grep -q Mach-O || continue
             v=$(vtool -show-build "$f" 2>/dev/null | awk '/minos|version/{print $2; exit}')
-            [ "${v%%.*}" -gt 11 ] 2>/dev/null && { echo "needs macOS $v: $f"; bad=1; }
-            codesign --verify "$f" 2>/dev/null || { echo "signature: $f"; bad=1; }
+            [ "${v%%.*}" -gt 12 ] 2>/dev/null && { echo "needs macOS $v: $f"; bad=1; }
+            codesign --verify "$f" || { echo "signature: $f"; bad=1; }
           done < <(find dist -type f)
           exit $bad
       - name: Test the packed engines the way the panel installs them (path with a space)
@@ -102,5 +104,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           find dist -name '*.tar.gz' -exec sha256sum {} +
-          gh release create face-mac-v2.1 $(find dist -name 'face-engine-mac-*.tar.gz') --latest=false --repo "$GITHUB_REPOSITORY" --title "Face engine 2.1 for macOS" --notes "Used by VSVX Softkeys on Mac (Apple Silicon and Intel, macOS 11+)."
-          gh release create bg-mac-v1.0 $(find dist -name 'bg-engine-mac-*.tar.gz') --latest=false --repo "$GITHUB_REPOSITORY" --title "Background engine 1.0 for macOS" --notes "Used by VSVX Softkeys on Mac (Apple Silicon and Intel, macOS 11+)."
+          gh release create face-mac-v2.1 $(find dist -name 'face-engine-mac-*.tar.gz') --latest=false --repo "$GITHUB_REPOSITORY" --title "Face engine 2.1 for macOS" --notes "Used by VSVX Softkeys on Mac (Apple Silicon and Intel, macOS 12+)."
+          gh release create bg-mac-v1.0 $(find dist -name 'bg-engine-mac-*.tar.gz') --latest=false --repo "$GITHUB_REPOSITORY" --title "Background engine 1.0 for macOS" --notes "Used by VSVX Softkeys on Mac (Apple Silicon and Intel, macOS 12+)."
