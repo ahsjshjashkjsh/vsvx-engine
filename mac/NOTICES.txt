@@ -1,0 +1,7 @@
+VSVX Softkeys face engine 2.0.0 - third-party parts
+
+- YuNet face detector (face_detection_yunet_2023mar.onnx, file yunet.onnx), OpenCV Zoo, MIT License.
+- SFace face recognizer (face_recognition_sface_2021dec.onnx, OpenCV Zoo, Apache License 2.0). File sface.onnx is the
+  same model with its weights stored at half precision (no other change).
+- OpenCV (Apache License 2.0), ONNX Runtime (MIT License), NumPy (BSD License), Python (PSF License); their license
+  files are inside the _internal folder.
