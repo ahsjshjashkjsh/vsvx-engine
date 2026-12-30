@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: arm64, runner: macos-15 }
+          - { arch: arm64, runner: macos-26 }
           - { arch: x64, runner: macos-15-intel }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -72,7 +72,7 @@ jobs:
           for e in face bg; do mkdir -p "$D/$e/e-test"; /usr/bin/tar -xf $e-engine-mac-${{ matrix.arch }}.tar.gz -C "$D/$e/e-test"; done
           F="$D/face/e-test/face-engine"; B="$D/bg/e-test/bg-engine"
           time "$F" -h | head -3; time "$B" -h | head -3
-          brew install ffmpeg >/dev/null 2>&1 || true
+          curl -fsSL -o ff.zip "https://ffmpeg.martin-riedl.de/redirect/latest/macos/${{ matrix.arch == 'arm64' && 'arm64' || 'amd64' }}/release/ffmpeg.zip" && mkdir -p ffbin && tar -xf ff.zip -C ffbin && chmod 755 ffbin/ffmpeg && export PATH="$PWD/ffbin:$PATH"  # the same ffmpeg the panel uses on a Mac
           curl -fsSL -o p.jpg https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/messi5.jpg
           ffmpeg -v error -y -loop 1 -i p.jpg -t 1 -r 25 -vf "scale=1280:-2,zoompan=z='1+on/200':d=1:s=1280x720:fps=25" -pix_fmt yuv420p p.mp4
           "$F" --selftest --out st.json; python mac/contract_test.py st.json
